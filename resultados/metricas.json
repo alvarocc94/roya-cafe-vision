@@ -1,0 +1,26 @@
+{
+  "A_imagen_completa": {
+    "accuracy": 0.6318181818181818,
+    "f1_macro": 0.3903134557123353,
+    "accuracy_binaria": 0.8954545454545455,
+    "recall_enferma": 0.9369369369369369,
+    "precision_enferma": 0.8666666666666667,
+    "f1_enferma": 0.9004329004329005,
+    "mejor_epoch": 4.0,
+    "f1_macro_val": 0.48869652160018107
+  },
+  "B_recorte_hoja": {
+    "accuracy": 0.6954545454545454,
+    "f1_macro": 0.4810305770450698,
+    "accuracy_binaria": 0.9363636363636364,
+    "recall_enferma": 0.9459459459459459,
+    "precision_enferma": 0.9292035398230089,
+    "f1_enferma": 0.9375,
+    "mejor_epoch": 4.0,
+    "f1_macro_val": 0.5181811115212583
+  },
+  "referencia_siempre_sana": {
+    "accuracy": 0.4954545454545455,
+    "f1_macro": 0.110435663627153
+  }
+}
