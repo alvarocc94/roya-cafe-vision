@@ -53,12 +53,12 @@ AZUL, NARANJA, AQUA, GRIS = '#2a78d6', '#eb6834', '#1baf7a', '#8a8984'
 CMAP_AZUL = LinearSegmentedColormap.from_list('azul', ['#fcfcfb', '#cde2fb', '#6da7ec', '#2a78d6', '#1c5cab', '#0d366b'])
 
 
-def configurar(dir_datos, dir_trabajo, reentrenar=False):
-    """Fija rutas, semillas y estilo de gráficos. Los datos y modelos van fuera de Google Drive."""
+def configurar(dir_datos=None, dir_trabajo='trabajo', reentrenar=False):
+    """Fija rutas, semillas y estilo de gráficos. Sin `dir_datos` solo se puede diagnosticar fotos sueltas (demo)."""
     global DIR_DATOS, DIR_BASE, DIR_MODELOS, REENTRENAR
-    DIR_DATOS, REENTRENAR = Path(dir_datos), reentrenar
+    DIR_DATOS, REENTRENAR = Path(dir_datos) if dir_datos else None, reentrenar
     DIR_BASE, DIR_MODELOS = Path(dir_trabajo) / 'base896', Path(dir_trabajo) / 'modelos'
-    assert (DIR_DATOS / 'Photos').is_dir(), f'No se encontró {DIR_DATOS / "Photos"}'
+    assert DIR_DATOS is None or (DIR_DATOS / 'Photos').is_dir(), f'No se encontró {DIR_DATOS}/Photos'
     for sub in ('img', 'mascara', 'hoja', 'hoja_mascara', 'hoja_seg', 'hoja_seg_mascara'):
         (DIR_BASE / sub).mkdir(parents=True, exist_ok=True)
     for d in (DIR_MODELOS, DIR_FIG, DIR_RES):
@@ -72,7 +72,13 @@ def configurar(dir_datos, dir_trabajo, reentrenar=False):
         'axes.labelcolor': '#52514e', 'xtick.color': '#52514e', 'ytick.color': '#52514e',
         'grid.color': '#e6e5e0', 'grid.linewidth': 0.6,
     })
-    print(f'Dispositivo: {DEVICE} | hilos CPU: {torch.get_num_threads()} | modelos en {DIR_MODELOS}')
+    print(f'Dispositivo: {DEVICE} | hilos CPU: {torch.get_num_threads()} | carpeta de trabajo: {dir_trabajo}')
+
+
+def buscar_modelo(archivo):
+    """Ruta de un modelo entrenado: en la carpeta de trabajo o, si no está ahí, en ./modelos (los que trae el repositorio)."""
+    ruta = DIR_MODELOS / archivo
+    return Path('modelos') / archivo if not ruta.exists() and (Path('modelos') / archivo).exists() else ruta
 
 
 def mostrar_codigo(funcion):
@@ -285,16 +291,16 @@ def entrenar_segmentador(datos, epochs):
     return modelo
 
 
-def obtener_segmentador(datos, epochs=12):
+def obtener_segmentador(datos=None, epochs=12):
     """Carga el segmentador guardado o lo entrena (≈1 h en CPU)."""
-    ruta = DIR_MODELOS / 'segmentador_lraspp.pt'
+    ruta = buscar_modelo('segmentador_lraspp.pt')
     if ruta.exists() and not REENTRENAR:
         modelo = crear_segmentador(preentrenado=False)
         modelo.load_state_dict(torch.load(ruta, map_location=DEVICE))
         print('Segmentador cargado de', ruta)
     else:
         modelo = entrenar_segmentador(datos, epochs)
-        torch.save(modelo.state_dict(), ruta)
+        torch.save(modelo.state_dict(), DIR_MODELOS / ruta.name)
     return modelo.eval()
 
 
@@ -452,14 +458,14 @@ def _epoca(modelo, loader, criterio, optimizer=None):
     return f1_score(reales, predichas, average='macro')
 
 
-def obtener_clasificador(nombre, datos, epochs=12, altura=None, altura_val='igual', lr=3e-4):
+def obtener_clasificador(nombre, datos=None, epochs=12, altura=None, altura_val='igual', lr=3e-4):
     """Carga el modelo `nombre` si existe; si no, lo entrena y se queda con la época de mejor F1 macro en validación."""
-    ruta, ruta_hist = DIR_MODELOS / f'{nombre}.pt', DIR_MODELOS / f'{nombre}_hist.json'
+    ruta, ruta_hist = buscar_modelo(f'{nombre}.pt'), buscar_modelo(f'{nombre}_hist.json')
     if ruta.exists() and not REENTRENAR:
         modelo = crear_clasificador(preentrenado=False)
         modelo.load_state_dict(torch.load(ruta, map_location=DEVICE))
-        hist = json.loads(ruta_hist.read_text())
-        print(f'{nombre}: cargado (mejor época {hist["mejor_epoch"]}, F1 macro val {hist["mejor_f1_val"]:.3f})')
+        hist = json.loads(ruta_hist.read_text()) if ruta_hist.exists() else None      # historial, solo informativo
+        print(f'{nombre}: cargado' + (f' (mejor época {hist["mejor_epoch"]}, F1 macro val {hist["mejor_f1_val"]:.3f})' if hist else ''))
         return modelo.eval()
     modelo = crear_clasificador()
     torch.manual_seed(SEED)
@@ -483,8 +489,8 @@ def obtener_clasificador(nombre, datos, epochs=12, altura=None, altura_val='igua
         print(f'{nombre} | época {ep:2d} | F1 macro train {f1_tr:.3f} val {f1_va:.3f} | {time.time() - t0:.0f} s')
     modelo.load_state_dict(mejor['estado'])
     hist.update(mejor_epoch=mejor['epoch'], mejor_f1_val=mejor['f1'])
-    torch.save(modelo.state_dict(), ruta)
-    ruta_hist.write_text(json.dumps(hist))
+    torch.save(modelo.state_dict(), DIR_MODELOS / ruta.name)
+    (DIR_MODELOS / ruta_hist.name).write_text(json.dumps(hist))
     return modelo.eval()
 
 
@@ -510,13 +516,15 @@ def metricas(y, pred):
 
 
 def evaluar_clasificador(modelo, datos):
-    """Test con el recorte anotado y de punta a punta (recorte del segmentador)."""
+    """Test con el recorte anotado y de punta a punta (recorte del segmentador), junto a las líneas base del perfil."""
     y, pred_gt, _ = predecir(modelo, HojasAlineadas(datos, datos.test, 'hoja'))
     _, pred, prob = predecir(modelo, HojasAlineadas(datos, datos.test, 'hoja_seg'))
-    perfil = json.loads((DIR_RES / 'metricas.json').read_text())['B_recorte_hoja']
+    perfil = json.loads((DIR_RES / 'metricas.json').read_text())
+    base = lambda clave: {k: perfil[clave][k] for k in ('accuracy', 'f1_macro', 'f1_enferma', 'recall_enferma')}
     limpio = ~datos.test_con_copia
     res = {
-        'perfil_B_recorte_224': {k: perfil[k] for k in ('accuracy', 'f1_macro', 'f1_enferma', 'recall_enferma')},
+        'perfil_A_foto_completa': base('A_imagen_completa'),     # misma entrada que nuestro sistema: solo la foto
+        'perfil_B_recorte_anotado': base('B_recorte_hoja'),      # usa la hoja recortada a mano
         'final_recorte_anotado': metricas(y, pred_gt),
         'final_punta_a_punta': metricas(y, pred),
         'final_punta_a_punta_sin_duplicados': metricas(y[limpio], pred[limpio]),
@@ -681,7 +689,7 @@ def figura_dron_curvas(dron):
         ax.set_ylim(0, 1)
         ax.yaxis.grid(True)
         ax.set_axisbelow(True)
-    axs[0].legend(frameon=False, fontsize=7, loc='lower left')
+    axs[1].legend(frameon=False, fontsize=8, loc='lower left')
     plt.tight_layout()
     fig.savefig(DIR_FIG / 'final_dron_curvas.png')
     plt.show()
@@ -710,6 +718,54 @@ def diagnosticar(ruta_foto, segmentador, clasificador, altura=None, mostrar=True
     if mostrar:
         _figura_diagnostico(salida, altura, guardar)
     return salida
+
+
+def demo_ejemplos(carpeta, segmentador, clasificador, guardar=None):
+    """Diagnostica las fotos de `carpeta` y las compara con su clase real (clases_reales.csv)."""
+    with open(Path(carpeta) / 'clases_reales.csv', encoding='utf-8') as f:
+        filas = list(csv.DictReader(f))
+    n_fil = math.ceil(len(filas) / 4)
+    fig, axs = plt.subplots(n_fil, 4, figsize=(12, 2.25 * n_fil))
+    aciertos = 0
+    for ax, fila in zip(axs.flatten(), filas):
+        s = diagnosticar(Path(carpeta) / fila['archivo'], segmentador, clasificador, mostrar=False)
+        bien = s['clase'] == fila['clase_real']
+        aciertos += bien
+        ax.imshow(ultimo['entrada'])
+        ax.contour(np.array(ultimo['mascara']) > 0, levels=[0.5], colors='#ffd400', linewidths=1.2)
+        ax.set_title(f'{fila["archivo"]} · real: {fila["clase_real"]}\n'
+                     f'{"ACIERTO" if bien else "ERROR"}: {s["clase"]} ({s["probabilidad"]:.0%})',
+                     fontsize=9, color='#0f7a52' if bien else '#c2410c')
+        ax.axis('off')
+    plt.tight_layout()
+    if guardar:
+        fig.savefig(DIR_FIG / guardar)
+    plt.show()
+    print(f'Aciertos: {aciertos} de {len(filas)} (los ejemplos incluyen errores a propósito)')
+
+
+def foto_de_test(datos, archivo=None):
+    """Ruta y clase real de una foto de test; sin `archivo`, elige una al azar."""
+    fotos = {datos.registros[i]['archivo']: datos.registros[i] for i in datos.test}
+    assert archivo is None or archivo in fotos, f'{archivo} no está en el conjunto de test'
+    r = fotos[archivo or random.SystemRandom().choice(list(fotos))]
+    print(f'{r["archivo"]} · planta {r["planta"]} (test) · clase real: {NOMBRES[r["clase"]]}')
+    return DIR_DATOS / 'Photos' / r['archivo']
+
+
+def evaluar_en_vivo(datos, segmentador, clasificador):
+    """Repite la evaluación de punta a punta con las fotos de test y la compara con lo reportado en el informe."""
+    t0 = time.time()
+    evaluar_segmentacion(segmentador, datos)
+    y, pred, _ = predecir(clasificador, HojasAlineadas(datos, datos.test, 'hoja_seg'))
+    vivo, informe = metricas(y, pred), json.loads((DIR_RES / 'metricas_final.json').read_text(encoding='utf-8'))
+    print(f'\n{"métrica":28s}{"en vivo":>9s}{"informe":>9s}{"perfil A":>10s}')
+    for clave, nombre in (('f1_macro', 'F1 macro (6 clases)'), ('accuracy', 'Accuracy (6 clases)'),
+                          ('recall_enferma', 'Recall de hojas enfermas'), ('f1_enferma', 'F1 sana / enferma')):
+        print(f'{nombre:28s}{vivo[clave]:9.3f}{informe["final_punta_a_punta"][clave]:9.3f}{informe["perfil_A_foto_completa"][clave]:10.3f}')
+    print(f'\nHojas enfermas detectadas: {np.sum((y > 0) & (pred > 0))} de {np.sum(y > 0)} | '
+          f'falsas alarmas: {np.sum((y == 0) & (pred > 0))} de {np.sum(y == 0)} sanas')
+    print(f'{len(y)} fotos de plantas no vistas en {time.time() - t0:.0f} s')
 
 
 def _figura_diagnostico(salida, altura, guardar):
@@ -776,7 +832,7 @@ def material_video(foto, clase_real, segmentador, clasificador, modelo_dron):
 
 
 def guardar_resultados(resultados, copiar_modelos=('segmentador_lraspp.pt', 'clasificador_hoja.pt', 'clasificador_dron_multialtura.pt')):
-    """Escribe resultados/metricas_final.json y copia los modelos de la demo a ./modelos."""
+    """Escribe resultados/metricas_final.json y copia los modelos de la demo (y su historial) a ./modelos."""
     def a_json(o):
         if isinstance(o, dict):
             return {k: a_json(v) for k, v in o.items()}
@@ -786,5 +842,7 @@ def guardar_resultados(resultados, copiar_modelos=('segmentador_lraspp.pt', 'cla
     (DIR_RES / 'metricas_final.json').write_text(json.dumps(a_json(resultados), indent=1, ensure_ascii=False), encoding='utf-8')
     Path('modelos').mkdir(exist_ok=True)
     for nombre in copiar_modelos:
-        shutil.copy(DIR_MODELOS / nombre, Path('modelos') / nombre)
+        for origen in (DIR_MODELOS / nombre, DIR_MODELOS / nombre.replace('.pt', '_hist.json')):
+            if origen.exists():
+                shutil.copy(origen, Path('modelos') / origen.name)
     print('Guardado resultados/metricas_final.json y', len(copiar_modelos), 'modelos en ./modelos')

@@ -1,5 +1,11 @@
 {
- "perfil_B_recorte_224": {
+ "perfil_A_foto_completa": {
+  "accuracy": 0.6318181818181818,
+  "f1_macro": 0.3903134557123353,
+  "f1_enferma": 0.9004329004329005,
+  "recall_enferma": 0.9369369369369369
+ },
+ "perfil_B_recorte_anotado": {
   "accuracy": 0.6954545454545454,
   "f1_macro": 0.4810305770450698,
   "f1_enferma": 0.9375,
