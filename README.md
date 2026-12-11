@@ -1,4 +1,4 @@
-# Diagnóstico de roya y ácaro rojo en hojas de café: del celular al dron
+# Diagnóstico de roya y ácaro rojo en hojas de café
 
 Proyecto final de **MCD8012 Visión Computacional** (UTEC, 2026).
 Integrantes: Jair Hurtado, Alvaro Colquicocha, Enrique Huasupoma, Ruben Coquil, Alex Valdez.
